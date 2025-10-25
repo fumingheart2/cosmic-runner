@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cosmic Runner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- PWA & APP METADATA -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="https://placehold.co/192x192/4ade80/000?text=CR">
+    <meta name="theme-color" content="#0d1117">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <!-- END PWA & APP METADATA -->
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        
+        /* Custom styles for the futuristic theme */
+        body {
+            font-family: 'Orbitron', sans-serif;
+            background-color: #0d1117; /* Deep space blue/black */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        #game-container {
+            width: 95%;
+            max-width: 800px;
+            padding: 1rem;
+            background: #161b22;
+            border: 4px solid #4a90e2; /* Neon Blue Border */
+            border-radius: 1rem;
+            box-shadow: 0 0 20px rgba(74, 144, 226, 0.5), inset 0 0 10px #000;
+            position: relative;
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #0d1117, #1f2a3a); /* Gradient space background */
+            border: 2px solid #3d4a66;
+            border-radius: 0.5rem;
+            touch-action: none; /* Disable default touch actions */
+        }
+
+        .info-panel {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            padding: 10px;
+            display: flex;
+            justify-content: space-around;
+            color: #d1d5db;
+            font-size: 1.2rem;
+            z-index: 10;
+            background-color: rgba(22, 27, 34, 0.8);
+            border-bottom: 1px solid #4a90e2;
+            border-radius: 1rem 1rem 0 0;
+        }
+        
+        .score, .lives {
+            text-shadow: 0 0 5px #4a90e2;
+            padding: 0 10px;
+        }
+        
+        /* High score element style */
+        .score.high-score {
+            color: #fde047;
+            text-shadow: 0 0 8px #fde047;
+        }
+
+        .message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 20;
+            padding: 30px 40px;
+            background-color: rgba(0, 0, 0, 0.95);
+            border: 3px solid #f97316; /* Orange Glow */
+            border-radius: 1rem;
+            box-shadow: 0 0 30px #f97316;
+            text-align: center;
+            color: #ffffff;
+        }
+
+        .action-button {
+            margin-top: 20px;
+            padding: 10px 25px;
+            background-color: #4a90e2;
+            color: #161b22;
+            font-weight: bold;
+            border-radius: 0.5rem;
+            transition: transform 0.1s;
+        }
+
+        .action-button:active {
+            transform: scale(0.98);
+        }
+
+        /* Styling for the Leaderboard list */
+        #leaderboard-display {
+            margin-top: 20px;
+            padding: 10px;
+            background-color: rgba(0, 0, 0, 0.5);
+            border-radius: 0.5rem;
+            border: 1px solid #4a90e2;
+        }
+        
+    </style>
+</head>
+<body class="bg-gray-900">
+
+    <div id="game-container">
+        <!-- Info Panel for Score, High Score, and Lives -->
+        <div class="info-panel">
+            <div class="score font-bold">Score: <span id="score-value">0</span></div>
+            <!-- HIGHEST SCORE ELEMENT ADDED HERE -->
+            <div class="score high-score font-bold">Top Score: <span id="high-score-value">0</span></div>
+            <div class="lives font-bold text-red-500">Lives: <span id="lives-value">3</span></div>
+        </div>
+
+        <!-- Game Canvas -->
+        <canvas id="cosmicRunnerCanvas" width="760" height="400" class="mt-12"></canvas>
+
+        <!-- Message/Start Box -->
+        <div id="game-message" class="message-box">
+            <h2 class="text-3xl font-bold mb-3 text-primary-400">COSMIC RUNNER</h2>
+            <p class="text-gray-300 mb-4">Dodge the obstacles! Survive the run!</p>
+            <!-- LEADERBOARD DISPLAY ADDED HERE -->
+            <div id="leaderboard-display">
+                <p class="text-sm text-gray-500">Loading Leaderboard...</p>
+            </div>
+            <p class="text-sm text-gray-400 mt-4">Controls: Press <span class="text-yellow-400 font-bold">SPACEBAR</span> or <span class="text-yellow-400 font-bold">TAP/CLICK</span> the screen to fly up.</p>
+            <button id="start-button" class="action-button" onclick="startGame()">START RUN</button>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- Firebase Imports ---
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, query, orderBy, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // --- Global Firebase & User State ---
+        let app;
+        let db;
+        let auth;
+        let userId = null; 
+        let appId = 'default-app-id'; 
+        const LEADERBOARD_PATH = 'cosmic_runner_leaderboard';
+
+        // --- Game Setup ---
+        const canvas = document.getElementById('cosmicRunnerCanvas');
+        const ctx = canvas.getContext('2d');
+        const gameContainer = document.getElementById('game-container');
+        const messageBox = document.getElementById('game-message');
+        const scoreValueEl = document.getElementById('score-value');
+        const livesValueEl = document.getElementById('lives-value');
+        const highScoreValueEl = document.getElementById('high-score-value');
+        const startButtonEl = document.getElementById('start-button');
+        const leaderboardDisplayEl = document.getElementById('leaderboard-display');
+        
+        // Game Constants 
+        let GAME_WIDTH = canvas.width;
+        let GAME_HEIGHT = canvas.height;
+
+        // Dynamic Canvas Resizing 
+        const ASPECT_RATIO = canvas.width / canvas.height;
+        function resizeCanvas() {
+            const containerWidth = gameContainer.clientWidth - 32;
+            let newWidth = containerWidth;
+            let newHeight = newWidth / ASPECT_RATIO;
+
+            const maxHeight = window.innerHeight * 0.65;
+            if (newHeight > maxHeight) {
+                newHeight = maxHeight;
+                newWidth = newHeight * ASPECT_RATIO;
+            }
+            
+            canvas.width = newWidth;
+            canvas.height = newHeight;
+            
+            // CRITICAL: Update game dimensions and player position based on new canvas size
+            GAME_WIDTH = newWidth;
+            GAME_HEIGHT = newHeight;
+            player.y = GAME_HEIGHT / 2;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        
+        // Player (Starship) properties
+        const player = {
+            width: 30,
+            height: 20,
+            x: 50,
+            y: GAME_HEIGHT / 2, // Will be updated on resize
+            vy: 0, 
+            gravity: 0.4,
+            lift: -8,
+            color: '#4ade80' // Green
+        };
+
+        // Game State
+        let obstacles = [];
+        let score = 0;
+        let lives = 3;
+        let highScore = 0; 
+        let leaderboardEntries = []; 
+        let gameRunning = false;
+        let obstacleSpeed = 3;
+        let obstacleInterval = 150;
+        let frameCount = 0;
+        let lastUpdateTime = 0;
+        const FPS = 60;
+        const TARGET_FRAME_DURATION = 1000 / FPS;
+
+        // --- Firebase Functions (for High Score persistence) ---
+        async function initializeFirebase() {
+            try {
+                // Global variables provided by the environment
+                appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+                if (Object.keys(firebaseConfig).length === 0) {
+                    console.error("Firebase config missing. High score will not be saved.");
+                    // Fallback to local storage or just keep high score at 0
+                    highScoreValueEl.textContent = "N/A";
+                    return;
+                }
+
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Sign in logic
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                userId = auth.currentUser?.uid || crypto.randomUUID();
+                console.log("Firebase initialized. User ID:", userId);
+                
+                // Start listening for high scores immediately
+                loadLeaderboard();
+
+            } catch (e) {
+                console.error("Firebase Initialization Failed:", e);
+            }
+        }
+        
+        /** Loads and subscribes to real-time leaderboard updates */
+        function loadLeaderboard() {
+            if (!db) return;
+
+            // Query the top 5 scores globally
+            const leaderboardCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', LEADERBOARD_PATH);
+            const q = query(leaderboardCollectionRef, orderBy("score", "desc"), limit(5));
+
+            onSnapshot(q, (snapshot) => {
+                leaderboardEntries = [];
+                snapshot.forEach((doc) => {
+                    leaderboardEntries.push({ id: doc.id, ...doc.data() });
+                });
+                
+                // Update the single GLOBAL top score display
+                highScore = leaderboardEntries.length > 0 ? leaderboardEntries[0].score : 0;
+                highScoreValueEl.textContent = highScore;
+                
+                // Update the UI if the message box is currently visible
+                if (messageBox.style.display !== 'none') {
+                    showStartScreen(); 
+                }
+            }, (error) => {
+                console.error("Error fetching leaderboard: ", error);
+            });
+        }
+
+        /** Saves the user's score to the public leaderboard if it's a new high score for that user */
+        async function saveUserScore(newScore) {
+            if (!db || !userId) return;
+            
+            // Check if the new score is greater than the user's current saved score
+            const existingEntry = leaderboardEntries.find(entry => entry.id === userId);
+            if (existingEntry && newScore <= existingEntry.score) return;
+
+            const docRef = doc(db, 'artifacts', appId, 'public', 'data', LEADERBOARD_PATH, userId);
+            
+            // Create a simple display name for the user
+            const userName = `Pilot-${userId.substring(0, 4).toUpperCase()}`;
+
+            try {
+                // Use merge:true so we only update the score/date fields if the document already exists
+                await setDoc(docRef, { 
+                    score: newScore, 
+                    username: userName,
+                    lastUpdated: new Date().toISOString() 
+                }, { merge: true });
+                console.log(`Score ${newScore} saved for user ${userName}.`);
+            } catch (e) {
+                console.error("Error saving score: ", e);
+            }
+        }
+
+        /** Renders the leaderboard list HTML */
+        function renderLeaderboard() {
+            if (leaderboardEntries.length === 0) {
+                return '<h3 class="text-xl font-bold mb-3 text-blue-400">TOP COSMIC PILOTS</h3><p class="text-gray-500 text-sm">Be the first to post a score!</p>';
+            }
+
+            let listHtml = '<h3 class="text-xl font-bold mb-3 text-blue-400">TOP COSMIC PILOTS</h3>';
+            listHtml += '<ul class="text-left mx-auto w-full">';
+            
+            leaderboardEntries.forEach((entry, index) => {
+                const rank = index + 1;
+                const color = index === 0 ? 'text-yellow-400' : 'text-gray-300';
+                // Highlight the current user's entry
+                const fontWeight = entry.id === userId ? 'font-extrabold' : 'font-normal'; 
+                const displayName = entry.id === userId ? `${entry.username} (YOU)` : entry.username;
+                
+                listHtml += `<li class="flex justify-between ${color} ${fontWeight} py-1 border-b border-gray-700/50">
+                                <span>#${rank} ${displayName}</span>
+                                <span>${entry.score}</span>
+                             </li>`;
+            });
+            listHtml += '</ul>';
+            
+            return listHtml;
+        }
+
+        /** Shows the starting or game over screen */
+        function showStartScreen(isGameOver = false) {
+            leaderboardDisplayEl.innerHTML = renderLeaderboard();
+
+            if (isGameOver) {
+                const finalMessage = score > highScore ? 
+                                     `<span class="text-yellow-400 font-extrabold">NEW TOP SCORE!</span>` : 
+                                     `GAME OVER!`;
+
+                messageBox.querySelector('h2').innerHTML = finalMessage;
+                messageBox.querySelector('p:nth-of-type(1)').innerHTML = `Your score: <span class="text-yellow-400 font-extrabold">${score}</span>. Click Restart Run to try again!`;
+                startButtonEl.textContent = 'RESTART RUN';
+            } else {
+                messageBox.querySelector('h2').innerHTML = 'COSMIC RUNNER';
+                messageBox.querySelector('p:nth-of-type(1)').innerHTML = 'Dodge the obstacles! Survive the run!';
+                startButtonEl.textContent = 'START RUN';
+            }
+            
+            messageBox.style.display = 'block';
+        }
+
+        // --- Core Game Loop and Logic ---
+
+        function gameLoop(currentTime) {
+            requestAnimationFrame(gameLoop);
+
+            if (!gameRunning) return;
+
+            const deltaTime = currentTime - lastUpdateTime;
+            if (deltaTime < TARGET_FRAME_DURATION) return;
+            lastUpdateTime = currentTime;
+
+            updateGame();
+            drawGame();
+        }
+
+        function updateGame() {
+            // 1. Update Player
+            player.vy += player.gravity;
+            player.y += player.vy;
+
+            // Keep player within vertical bounds
+            if (player.y + player.height > GAME_HEIGHT) {
+                player.y = GAME_HEIGHT - player.height;
+                player.vy = 0;
+            }
+            if (player.y < 0) {
+                player.y = 0;
+                player.vy = 0;
+            }
+            
+            // 2. Generate Obstacles
+            if (frameCount % obstacleInterval === 0) {
+                generateObstacle();
+            }
+
+            // 3. Update and Check Obstacles
+            for (let i = 0; i < obstacles.length; i++) {
+                const obs = obstacles[i];
+                obs.x -= obstacleSpeed;
+
+                // Check for collision
+                if (isColliding(player, obs)) {
+                    handleCollision();
+                    obstacles.splice(i, 1);
+                    i--;
+                    continue;
+                }
+
+                // Scoring: Only count score once per obstacle pair (check the top one)
+                if (!obs.passed && obs.y === 0 && obs.x + obs.width < player.x) { 
+                    score++;
+                    updateScoreDisplay();
+                    obs.passed = true;
+                }
+
+                // Remove off-screen obstacles
+                if (obs.x + obs.width < 0) {
+                    obstacles.splice(i, 1);
+                    i--;
+                }
+            }
+
+            // 4. Game difficulty and speed up
+            if (frameCount % 600 === 0 && obstacleSpeed < 8) {
+                obstacleSpeed += 0.5;
+                if (obstacleInterval > 50) {
+                    obstacleInterval -= 10;
+                }
+            }
+
+            frameCount++;
+        }
+
+        function drawGame() {
+            // Clear canvas
+            ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+            // 1. Draw Player
+            ctx.fillStyle = player.color;
+            ctx.beginPath();
+            ctx.moveTo(player.x, player.y + player.height / 2); 
+            ctx.lineTo(player.x + player.width, player.y); 
+            ctx.lineTo(player.x + player.width, player.y + player.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // 2. Draw Obstacles
+            ctx.fillStyle = '#fde047'; 
+            obstacles.forEach(obs => {
+                ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+                ctx.fillStyle = '#fbbf24'; 
+                ctx.fillRect(obs.x + 2, obs.y + 2, obs.width - 4, obs.height - 4); 
+            });
+        }
+
+        function generateObstacle() {
+            const width = 20;
+            const gapY = Math.random() * (GAME_HEIGHT - 200) + 50;
+            const gapSize = 100; 
+
+            // Top obstacle piece
+            obstacles.push({
+                x: GAME_WIDTH,
+                y: 0,
+                width: width,
+                height: gapY,
+                passed: false,
+                color: '#fde047'
+            });
+
+            // Bottom obstacle piece
+            obstacles.push({
+                x: GAME_WIDTH,
+                y: gapY + gapSize,
+                width: width,
+                height: GAME_HEIGHT - (gapY + gapSize),
+                passed: false,
+                color: '#fde047'
+            });
+        }
+
+        function isColliding(a, b) {
+            return a.x < b.x + b.width &&
+                   a.x + a.width > b.x &&
+                   a.y < b.y + b.height &&
+                   a.y + a.height > b.y;
+        }
+
+        function handleCollision() {
+            lives--;
+            livesValueEl.textContent = lives;
+            
+            gameContainer.style.borderColor = '#ef4444';
+            setTimeout(() => {
+                gameContainer.style.borderColor = '#4a90e2';
+            }, 100);
+
+            if (lives <= 0) {
+                endGame();
+            } else {
+                player.y = GAME_HEIGHT / 2;
+                player.vy = 0;
+            }
+        }
+
+        function updateScoreDisplay() {
+            scoreValueEl.textContent = score;
+        }
+
+        // Function that makes the ship "fly" (move up)
+        function fly() {
+            if (gameRunning) {
+                player.vy = player.lift;
+            }
+        }
+
+        function resetGame() {
+            score = 0;
+            lives = 3;
+            obstacles = [];
+            player.y = GAME_HEIGHT / 2;
+            player.vy = 0;
+            obstacleSpeed = 3;
+            obstacleInterval = 150;
+            frameCount = 0;
+            updateScoreDisplay();
+            livesValueEl.textContent = lives;
+        }
+
+        window.startGame = function() {
+            if (lives <= 0) {
+                resetGame();
+            }
+            gameRunning = true;
+            messageBox.style.display = 'none';
+        }
+
+        function endGame() {
+            gameRunning = false;
+            
+            // Save the user's score to the public leaderboard
+            saveUserScore(score);
+
+            // Show the game over message and the leaderboard
+            showStartScreen(true);
+        }
+
+        // --- Event Listeners ---
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                fly();
+                e.preventDefault(); 
+            }
+        });
+        canvas.addEventListener('mousedown', fly);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); 
+            fly();
+        });
+        
+        // --- Initialization ---
+        window.onload = function() {
+            resizeCanvas(); 
+            // Initialize Firebase and start loading the leaderboard data
+            initializeFirebase(); 
+            gameLoop(0); 
+        };
+        
+        // --- Service Worker Registration (for PWA) ---
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('sw.js')
+                    .then(registration => {
+                        console.log('Service Worker registered successfully:', registration);
+                    })
+                    .catch(error => {
+                        console.error('Service Worker registration failed:', error);
+                    });
+            });
+        }
+        // ---------------------------------------------
+    </script>
+</body>
+</html>
